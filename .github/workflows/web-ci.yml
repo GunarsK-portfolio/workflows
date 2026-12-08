@@ -134,7 +134,7 @@ jobs:
 
       # A fork pull request's token cannot upload
       - name: Upload Semgrep results to GitHub Security tab
-        if: always() && (github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled()
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: "semgrep-results.sarif"
