@@ -21,7 +21,7 @@ Nested calls use `$/.github/workflows/<file>.yml`, which resolves to this repo a
 Inputs: `image` (default `true`: build, scan and publish the image and scan the Dockerfile), `e2e` (default `false`: run the e2e suite on pull requests) and `go-version` (default `1.27.4`).
 
 1. **Lint** - golangci-lint
-2. **Test** - unit tests with race detection; coverage to Codecov
+2. **Test** - unit tests with race detection; coverage to Codecov and as the `coverage-report` artifact (`coverage.html`)
 3. **Vulnerability Scan** - govulncheck over the dependencies
 4. **CI image** - `ci-image.yml`, when `image` is set
 5. **E2E** - `e2e.yml` with the pushed digest, on same-repo pull requests when `e2e` is set
@@ -36,7 +36,7 @@ Inputs: `node-version` (default `24`), `build-args` (the image's `VITE_*` argume
 
 1. **Lint** - ESLint and Prettier over the whole repo
 2. **Test** - Vitest
-3. **Build** - `vite build`
+3. **Build** - `vite build`; `dist/` as the `build-output` artifact
 4. **Security Audit** - `npm audit --omit=dev --audit-level=high`
 5. **Security Analysis** - Semgrep `p/default`, SARIF to the Security tab
 6. **CI image** - `ci-image.yml` with `build-args`
