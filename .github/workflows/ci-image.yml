@@ -93,6 +93,7 @@ jobs:
 
       # One scan for both uses: a second trivy-action would restore its cache over the fresh DB
       - name: Run Trivy vulnerability scanner
+        id: scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
@@ -101,16 +102,6 @@ jobs:
           exit-code: "0"
           version: "v0.76.2"
           timeout: "15m"
-
-      - name: Convert Trivy results to SARIF
-        if: env.SAME_REPO == 'true'
-        run: trivy convert --format sarif --output trivy-results.sarif trivy-results.json
-
-      - name: Upload Trivy results to GitHub Security tab
-        if: env.SAME_REPO == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          sarif_file: "trivy-results.sarif"
 
       - name: Fail on CRITICAL and HIGH vulnerabilities
         run: trivy convert --format table --severity CRITICAL,HIGH --exit-code 1 trivy-results.json
@@ -131,3 +122,15 @@ jobs:
           if [ "$GITHUB_REF" = "refs/heads/develop" ] && [ "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$GITHUB_SHA" ]; then
             docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE:$TAG"
           fi
+
+      # After the push, so an upload failure never holds back a passing image; runs on a failed gate too
+      - name: Convert Trivy results to SARIF
+        id: sarif
+        if: steps.scan.outcome == 'success' && env.SAME_REPO == 'true' && !cancelled()
+        run: trivy convert --format sarif --output trivy-results.sarif trivy-results.json
+
+      - name: Upload Trivy results to GitHub Security tab
+        if: steps.sarif.outcome == 'success' && !cancelled()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: "trivy-results.sarif"
