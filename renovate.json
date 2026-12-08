@@ -1,0 +1,63 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    ":separateMajorReleases",
+    ":combinePatchMinorReleases",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "customManagers": [
+    {
+      "description": "TruffleHog image is an action input, which no built-in manager reads",
+      "customType": "regex",
+      "managerFilePatterns": ["/repo-checks\\.yml$/"],
+      "matchStrings": ["image: (?<depName>trufflesecurity/trufflehog)\\s+version: (?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Go tools the workflows install: govulncheck, gosec, ineffassign, actionlint",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": ["go install (?<depName>[^@\\s]+?)(?:/cmd/[^@\\s]+)?@(?<currentValue>v[^\\s]+)"],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "go-ci.yml's go-version default, an input default no built-in manager reads",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/go-ci\\.yml$/"],
+      "matchStrings": ["go-version:\\s+description: [^\\n]+\\s+type: string\\s+default: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
+    },
+    {
+      "description": "Python tools the workflows install: Semgrep, yamllint, sqlfluff",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": ["pip install [^\\n]*?(?<depName>semgrep|yamllint|sqlfluff)==(?<currentValue>[^\\s]+)"],
+      "datasourceTemplate": "pypi"
+    }
+  ],
+  "timezone": "Europe/Riga",
+  "schedule": ["every weekend"],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    {
+      "description": "go-ci.yml's default and repo-checks.yml's setup-go stay on one Go version",
+      "matchDepNames": ["go"],
+      "groupName": "Go"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions",
+      "automerge": true,
+      "labels": ["ci"]
+    }
+  ],
+  "prHourlyLimit": 5,
+  "prConcurrentLimit": 10,
+  "rebaseWhen": "behind-base-branch"
+}

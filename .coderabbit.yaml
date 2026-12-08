@@ -1,0 +1,28 @@
+language: en-US
+early_access: false
+reviews:
+  profile: assertive
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: false
+    auto_incremental_review: false
+    drafts: false
+  tools:
+    # actionlint 1.7.12 rejects the $/ nested calls; CI's Workflow Lint runs it with the ignore
+    actionlint:
+      enabled: false
+    markdownlint:
+      enabled: true
+    languagetool:
+      enabled: false
+    yamllint:
+      enabled: true
+chat:
+  auto_reply: true
+tone_instructions: >-
+  Shared workflows that public repos call by commit SHA on GitHub-hosted runners. Flag
+  caller-breaking changes (inputs, outputs, secrets, permissions), script injection in run steps,
+  unpinned actions or tools, and write-token steps on fork PRs.

@@ -1,0 +1,187 @@
+# Checks each repo runs over its own tree, called by every repo's CI.
+
+name: Repo checks
+
+on:
+  workflow_call:
+    inputs:
+      markdown-lint:
+        description: Run Markdown Lint
+        type: boolean
+        default: true
+      markdown-globs:
+        description: Globs markdownlint-cli2 lints besides the config file's own
+        type: string
+        default: "*.{md,markdown}"
+      trufflehog-exclude-detectors:
+        description: Comma-separated TruffleHog detectors Secret Scanning skips
+        type: string
+        default: "JDBC,Roaring"
+      actionlint-ignore:
+        description: Error pattern actionlint ignores; empty ignores nothing
+        type: string
+        default: ""
+      dockerfile-scan-ref:
+        description: Path the Trivy config scan covers; empty skips Dockerfile Scan
+        type: string
+        default: ""
+      yaml-lint:
+        description: Run yamllint with the repo's .yamllint.yml
+        type: boolean
+        default: false
+      compose-validate:
+        description: Validate docker-compose.yml
+        type: boolean
+        default: false
+      sql-lint-paths:
+        description: Space-separated paths sqlfluff lints; empty skips SQL Lint
+        type: string
+        default: ""
+      persist-credentials:
+        description: Leave the git token in the checkouts
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Run TruffleHog
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        with:
+          head: HEAD
+          image: trufflesecurity/trufflehog
+          version: 3.100.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452
+          extra_args: --exclude-detectors=${{ inputs.trufflehog-exclude-detectors }}
+
+  markdown-lint:
+    name: Markdown Lint
+    if: inputs.markdown-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Markdown Lint
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25
+        with:
+          globs: ${{ inputs.markdown-globs }}
+
+  workflow-lint:
+    name: Workflow Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: Run actionlint
+        env:
+          IGNORE: ${{ inputs.actionlint-ignore }}
+        run: |
+          args=(-color)
+          if [ -n "$IGNORE" ]; then args+=(-ignore "$IGNORE"); fi
+          actionlint "${args[@]}"
+
+  dockerfile-scan:
+    name: Dockerfile Scan
+    if: inputs.dockerfile-scan-ref != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Its DB-less cache would take the day's key before the image scan saves one with the DB
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          cache: "false"
+          scan-type: "config"
+          scan-ref: ${{ inputs.dockerfile-scan-ref }}
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          version: "v0.76.2"
+
+  yaml-lint:
+    name: YAML Lint
+    if: inputs.yaml-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - name: Install yamllint
+        run: pip install --quiet yamllint==1.38.0
+
+      - name: YAML Lint
+        run: yamllint -c .yamllint.yml .
+
+  docker-compose-validate:
+    name: Docker Compose Validation
+    if: inputs.compose-validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Validate docker-compose.yml syntax
+        run: docker compose config --quiet --no-interpolate
+
+  sql-lint:
+    name: SQL Lint
+    if: inputs.sql-lint-paths != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: ${{ inputs.persist-credentials }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - name: Install sqlfluff
+        run: pip install --quiet sqlfluff==4.5.0
+
+      - name: Lint SQL files
+        env:
+          SQL_PATHS: ${{ inputs.sql-lint-paths }}
+        run: |
+          read -ra paths <<< "$SQL_PATHS"
+          sqlfluff lint "${paths[@]}" --dialect postgres

@@ -1,0 +1,133 @@
+# Builds, scans and pushes the repo's CI image to ghcr.io, called by go-ci.yml and web-ci.yml.
+
+name: CI image
+
+on:
+  workflow_call:
+    inputs:
+      build-args:
+        description: Build arguments after CACHE_BUST, one per line
+        type: string
+        default: ""
+    secrets:
+      DOCKERHUB_USERNAME:
+        description: Docker Hub login before the build
+      DOCKERHUB_TOKEN:
+        description: Docker Hub login before the build
+    outputs:
+      digest:
+        description: Digest of the pushed image; empty on a fork pull request
+        value: ${{ jobs.docker-publish-scan.outputs.digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  docker-publish-scan:
+    name: Docker Publish & Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      # A fork pull request's token cannot push or upload
+      SAME_REPO: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login to GitHub Container Registry
+        if: env.SAME_REPO == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set image metadata
+        id: meta
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            TAG="pr-$PR_NUMBER"
+          else
+            TAG="sha-${GITHUB_SHA::7}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Load only; nothing reaches the registry before the blocking scan
+      - name: Build Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          push: false
+          load: true
+          # One manifest per tag: no attestation children for cleanup-pr-image to leave behind
+          provenance: false
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          labels: org.opencontainers.image.revision=${{ github.event.pull_request.head.sha || github.sha }}
+          build-args: |
+            CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
+            ${{ inputs.build-args }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # One scan for both uses: a second trivy-action would restore its cache over the fresh DB
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          format: "json"
+          output: "trivy-results.json"
+          exit-code: "0"
+          version: "v0.76.2"
+          timeout: "15m"
+
+      - name: Convert Trivy results to SARIF
+        if: env.SAME_REPO == 'true'
+        run: trivy convert --format sarif --output trivy-results.sarif trivy-results.json
+
+      - name: Upload Trivy results to GitHub Security tab
+        if: env.SAME_REPO == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: "trivy-results.sarif"
+
+      - name: Fail on CRITICAL and HIGH vulnerabilities
+        run: trivy convert --format table --severity CRITICAL,HIGH --exit-code 1 trivy-results.json
+
+      - name: Push the scanned image
+        id: push
+        if: env.SAME_REPO == 'true'
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker push "$IMAGE:$TAG"
+          DIGEST=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$TAG" \
+            | sed -n "s|^$IMAGE@||p" | sort -u)
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No single pushed digest: $DIGEST"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          # Only develop's current head moves latest, which e2e composes from, so a late older run cannot roll it back
+          if [ "$GITHUB_REF" = "refs/heads/develop" ] && [ "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$GITHUB_SHA" ]; then
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE:$TAG"
+          fi

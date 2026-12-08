@@ -1,0 +1,193 @@
+# Runs the full e2e suite against the GHCR images, the caller's own by digest, called by go-ci.yml and web-ci.yml.
+
+name: E2E
+
+on:
+  workflow_call:
+    inputs:
+      digest:
+        description: Digest of the caller's image under test
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      CALLER: ${{ github.event.repository.name }}
+      DIGEST: ${{ inputs.digest }}
+      SERVICES: auth-service admin-api public-api files-api messaging-api messaging-service public-web admin-web
+      # Every compose call, the cleanup included, targets the CI project and never a local stack
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/infrastructure
+          path: infrastructure
+          persist-credentials: false
+
+      # The stack mounts its migrations and seeds
+      - name: Checkout database
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/database
+          path: database
+          persist-credentials: false
+
+      - name: Checkout e2e-tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/e2e-tests
+          path: e2e-tests
+          persist-credentials: false
+
+      - name: Create infrastructure .env
+        working-directory: infrastructure
+        run: cp .env.example .env
+
+      - name: Generate TLS certificates
+        run: |
+          dir=infrastructure/docker/traefik/certs
+          mkdir -p "$dir"
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$dir/localhost.key" \
+            -out "$dir/localhost.crt" \
+            -days 1 \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 644 "$dir/localhost.crt" "$dir/localhost.key"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull service images
+        run: |
+          set -eu
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          refs=""
+          for svc in $SERVICES; do
+            if [ "$svc" = "$CALLER" ]; then
+              refs="$refs $registry/$svc@$DIGEST"
+            else
+              refs="$refs $registry/$svc:latest"
+            fi
+          done
+
+          pids=""
+          for ref in $refs; do
+            docker pull "$ref" & pids="$pids $!"
+          done
+          # Per-pid wait: a bare wait returns 0 whatever failed
+          for pid in $pids; do wait "$pid"; done
+
+          for ref in $refs; do
+            svc=${ref#"$registry/"}
+            docker tag "$ref" "portfolio-ci-${svc%%[:@]*}"
+          done
+
+      - name: Start services
+        working-directory: infrastructure
+        run: docker compose up -d --no-build
+
+      - name: Wait for services to be healthy
+        run: |
+          checks=(
+            "postgres|docker exec postgres-ci pg_isready -U postgres -d portfolio"
+            "auth-service|curl -sf http://localhost:8084/health"
+            "admin-api|curl -sf http://localhost:8083/health"
+            "public-api|curl -sf http://localhost:8082/health"
+            "files-api|curl -sf http://localhost:8085/health"
+            "messaging-api|curl -sf http://localhost:8086/health"
+            "messaging-service|docker exec messaging-service-ci wget -q --spider http://localhost:8087/health"
+            "admin-web|curl -skf https://localhost:8443/"
+            "public-web|curl -skf https://localhost/"
+          )
+          pids=()
+          for check in "${checks[@]}"; do
+            timeout 180 bash -c "until ${check#*|} > /dev/null 2>&1; do sleep 2; done" & pids+=("$!")
+          done
+          failed=0
+          for i in "${!checks[@]}"; do
+            if wait "${pids[$i]}"; then
+              echo "${checks[$i]%%|*}: healthy"
+            else
+              echo "${checks[$i]%%|*}: FAILED"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      # The seeded dev accounts, public in database/seeds/R__004_seed_users.sql and never in prod
+      - name: Create E2E .env
+        working-directory: e2e-tests
+        run: |
+          cat > .env << 'EOF'
+          TEST_ADMIN_USERNAME=admin
+          TEST_ADMIN_PASSWORD=admin123
+          TEST_DEMO_USERNAME=demo
+          TEST_DEMO_PASSWORD=demo123
+          TEST_ADMIN_WEB_URL=https://localhost:8443
+          TEST_ADMIN_API_URL=https://localhost:8443/admin-api/v1
+          TEST_AUTH_API_URL=https://localhost:8443/auth/v1
+          TEST_PUBLIC_WEB_URL=https://localhost
+          TEST_PUBLIC_API_URL=https://localhost/api/v1
+          TEST_HEADLESS=true
+          TEST_TIMEOUT=300000
+          TEST_BROWSER=chromium
+          TEST_IGNORE_HTTPS_ERRORS=true
+          TEST_SCREENSHOT_DIR=test-results
+          EOF
+
+      # Chromium runs in Traefik's network namespace, so the suite's localhost URLs reach the stack
+      - name: Run E2E tests
+        working-directory: e2e-tests
+        run: |
+          set -eu
+          version=$(sed -n 's/^playwright==\([^[:space:]]*\).*/\1/p' requirements.txt)
+          docker run --rm \
+            --network container:traefik-ci \
+            --shm-size=2g \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -w "$PWD" \
+            "mcr.microsoft.com/playwright/python:v${version}-noble" \
+            sh -c "pip install --quiet playwright==${version} && python run_tests.py --no-confirm"
+
+      - name: Upload test results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-test-results
+          path: e2e-tests/test-results/
+          retention-days: 7
+
+      - name: Show docker logs on failure
+        if: failure()
+        working-directory: infrastructure
+        run: |
+          docker compose ps -a || true
+          for log in traefik:50 public-web:50 admin-web:50 auth-service:100 admin-api:100 public-api:100 \
+            files-api:100 messaging-api:100 messaging-service:50 localstack:50 flyway:50 postgres:100 \
+            redis:50 rabbitmq:50; do
+            echo ""
+            echo "=== ${log%:*} logs ==="
+            docker compose logs "${log%:*}" --tail="${log#*:}" || true
+          done
+
+      - name: Stop services
+        if: always()
+        working-directory: infrastructure
+        run: docker compose down -v
