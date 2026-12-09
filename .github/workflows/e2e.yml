@@ -140,13 +140,8 @@ jobs:
           TEST_DEMO_USERNAME=demo
           TEST_DEMO_PASSWORD=demo123
           TEST_ADMIN_WEB_URL=https://localhost:8443
-          TEST_ADMIN_API_URL=https://localhost:8443/admin-api/v1
-          TEST_AUTH_API_URL=https://localhost:8443/auth/v1
           TEST_PUBLIC_WEB_URL=https://localhost
-          TEST_PUBLIC_API_URL=https://localhost/api/v1
           TEST_HEADLESS=true
-          TEST_TIMEOUT=300000
-          TEST_BROWSER=chromium
           TEST_IGNORE_HTTPS_ERRORS=true
           TEST_SCREENSHOT_DIR=test-results
           EOF
@@ -181,7 +176,7 @@ jobs:
           docker compose ps -a || true
           for log in traefik:50 public-web:50 admin-web:50 auth-service:100 admin-api:100 public-api:100 \
             files-api:100 messaging-api:100 messaging-service:50 localstack:50 flyway:50 postgres:100 \
-            redis:50 rabbitmq:50; do
+            redis:50; do
             echo ""
             echo "=== ${log%:*} logs ==="
             docker compose logs "${log%:*}" --tail="${log#*:}" || true
