@@ -18,7 +18,7 @@ Nested calls use `$/.github/workflows/<file>.yml`, which resolves to this repo a
 
 ### go-ci.yml
 
-Inputs: `image` (default `true`: build, scan and publish the image and scan the Dockerfile), `e2e` (default `false`: run the e2e suite on pull requests) and `go-version` (default `1.27.4`).
+Inputs: `image` (default `true`: build, scan and publish the image and scan the Dockerfile), `e2e` (default `false`: run the e2e suite on pull requests) and `go-version` (default `1.27.5`).
 
 1. **Lint** - golangci-lint
 2. **Test** - unit tests with race detection; coverage to Codecov and as the `coverage-report` artifact (`coverage.html`)
