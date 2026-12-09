@@ -70,7 +70,7 @@ Checks out `infrastructure`, `database` and `e2e-tests`, pulls the eight service
 
 ### release.yml
 
-After `require-green-ci.yml` passes, builds the image for `linux/arm64` on a GitHub-hosted `ubuntu-24.04-arm` runner, fails on CRITICAL and HIGH vulnerabilities before the push, pushes it under the tag and writes its digest to the job summary. A tag already on ghcr.io fails the first attempt, as a moved tag needs a new version; a re-run reports the published digest instead. `latest` never moves. Input `build-args` adds build arguments.
+After `require-green-ci.yml` passes, builds the image for `linux/arm64` on a GitHub-hosted `ubuntu-24.04-arm` runner, fails on CRITICAL and HIGH vulnerabilities before the push, pushes it under the tag and writes its digest to the job summary. A tag already on ghcr.io is reused when its image carries the run's commit as `org.opencontainers.image.revision`, so a re-run reports the published digest; built from another commit, it fails, as a moved tag needs a new version. `latest` never moves. Input `build-args` adds build arguments.
 
 ### Fork pull requests
 

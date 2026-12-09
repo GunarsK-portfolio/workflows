@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # A second run for the tag waits, then fails the lookup as a moved tag
+    # A second run for the tag waits, then reuses the image or fails the lookup as a moved tag
     concurrency:
       group: release-${{ github.ref_name }}
       cancel-in-progress: false
@@ -49,7 +49,7 @@ jobs:
         id: meta
         run: echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
-      # Reuse the published image on a re-run
+      # Reuse an image this commit already published
       - name: Look for an existing image
         id: existing
         env:
@@ -60,10 +60,14 @@ jobs:
             grep -q ': not found$' "$RUNNER_TEMP/lookup-err.log" || { cat "$RUNNER_TEMP/lookup-err.log" >&2; exit 1; }
             DIGEST=""
           fi
-          # Present on a first attempt: the release tag was moved
-          if [ -n "$DIGEST" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
-            echo "::error::$REF is already published; a moved tag needs a new version"
-            exit 1
+          # Built from another commit: the release tag was moved
+          if [ -n "$DIGEST" ]; then
+            docker pull --quiet "$REF" > /dev/null
+            REVISION=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$REF")
+            if [ "$REVISION" != "$GITHUB_SHA" ]; then
+              echo "::error::$REF was built from ${REVISION:-an unknown commit}, not $GITHUB_SHA; a moved tag needs a new version"
+              exit 1
+            fi
           fi
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
