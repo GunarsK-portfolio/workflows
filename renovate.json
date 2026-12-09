@@ -49,6 +49,13 @@
       "groupName": "Go"
     },
     {
+      "description": "Semgrep supports Python up to 3.14; 1.187.0 fails on 3.15",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["python"],
+      "matchFileNames": [".github/workflows/web-ci.yml"],
+      "allowedVersions": "<3.15"
+    },
+    {
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
