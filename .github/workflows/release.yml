@@ -1,0 +1,123 @@
+# Builds, scans and pushes the repo's arm64 release image to ghcr.io on a version tag, called by each image repo's release.yml.
+
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      build-args:
+        description: Build arguments after CACHE_BUST, one per line
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  # A tag on an untested commit stops here
+  green-ci:
+    uses: $/.github/workflows/require-green-ci.yml
+    permissions:
+      actions: read
+      contents: read
+
+  release:
+    name: Build and publish
+    needs: green-ci
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    # A second run for the tag waits, then reuses the image or fails the lookup as a moved tag
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set image metadata
+        id: meta
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      # Reuse an image this commit already published
+      - name: Look for an existing image
+        id: existing
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+        run: |
+          # Only a missing tag is a cache miss; buildx before 0.33 prints a header block for a {{.Manifest prefix
+          if ! DIGEST=$(docker buildx imagetools inspect --format '{{printf "%s" .Manifest.Digest}}' "$REF" 2> "$RUNNER_TEMP/lookup-err.log"); then
+            grep -q ': not found$' "$RUNNER_TEMP/lookup-err.log" || { cat "$RUNNER_TEMP/lookup-err.log" >&2; exit 1; }
+            DIGEST=""
+          fi
+          # Built from another commit: the release tag was moved
+          if [ -n "$DIGEST" ]; then
+            docker pull --quiet "$REF" > /dev/null
+            REVISION=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$REF")
+            if [ "$REVISION" != "$GITHUB_SHA" ]; then
+              echo "::error::$REF was built from ${REVISION:-an unknown commit}, not $GITHUB_SHA; a moved tag needs a new version"
+              exit 1
+            fi
+          fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.existing.outputs.digest == ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      # Load only; nothing reaches the registry before the blocking scan
+      - name: Build Docker image
+        if: steps.existing.outputs.digest == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          load: true
+          # One manifest per tag: no attestation children
+          provenance: false
+          tags: ${{ steps.meta.outputs.ref }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
+            ${{ inputs.build-args }}
+
+      - name: Fail on CRITICAL and HIGH vulnerabilities
+        if: steps.existing.outputs.digest == ''
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.ref }}
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          version: "v0.77.0"
+          timeout: "15m"
+
+      - name: Push the scanned image
+        if: steps.existing.outputs.digest == ''
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+        run: docker push "$REF"
+
+      - name: Report the digest
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+        run: |
+          DIGEST=$(docker buildx imagetools inspect --format '{{printf "%s" .Manifest.Digest}}' "$REF")
+          {
+            echo "## $REF"
+            echo ""
+            printf -- '- Digest: %s\n' "$DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,23 @@
+# Fails unless the caller's ci.yml has a green run for this commit, called by release.yml.
+
+name: Require a green CI run
+
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  green-ci:
+    name: Require a green CI run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a green CI run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          QUERY="head_sha=$GITHUB_SHA&status=success&per_page=1"
+          RUNS=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$QUERY" --jq .total_count)
+          [ "$RUNS" != 0 ] || { echo "No successful CI run for $GITHUB_SHA; release a tested commit" >&2; exit 1; }

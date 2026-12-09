@@ -12,6 +12,8 @@ Reusable GitHub Actions workflows shared by the GunarsK-portfolio repos, on GitH
 | `ci-image.yml` | `go-ci.yml` and `web-ci.yml` | Builds the image, scans it with Trivy and pushes it to ghcr.io; `develop` also moves `latest` |
 | `e2e.yml` | `go-ci.yml` and `web-ci.yml` | Runs the full e2e suite against the GHCR images, the caller's by its pushed digest |
 | `cleanup-pr-image.yml` | each image repo's `cleanup-pr-image.yml` | Deletes a closed pull request's ghcr.io image |
+| `release.yml` | each image repo's `release.yml`, on a `v*` tag | Builds the arm64 release image, scans it with Trivy and pushes it to ghcr.io under the tag |
+| `require-green-ci.yml` | `release.yml` | Fails unless the caller's `ci.yml` has a successful run for the commit |
 | `ci.yml` | pushes and pull requests to this repo's `main` | Runs `repo-checks.yml` on this repo |
 
 Nested calls use `$/.github/workflows/<file>.yml`, which resolves to this repo at the commit running, so a caller's SHA pin pins every nested call too.
@@ -66,6 +68,10 @@ The image is tagged `pr-<number>` on a pull request and `sha-<short commit>` oth
 
 Checks out `infrastructure`, `database` and `e2e-tests`, pulls the eight service images (the caller's by the `digest` input, the rest at `latest`), starts the stack with infrastructure's `docker-compose.ci.yml` overlay, waits for every service's health, and runs `run_tests.py` in the Playwright image inside Traefik's network namespace. The suite logs in with the seeded dev accounts. It uploads `test-results/` and dumps the service logs on failure.
 
+### release.yml
+
+After `require-green-ci.yml` passes, builds the image for `linux/arm64` on a GitHub-hosted `ubuntu-24.04-arm` runner, fails on CRITICAL and HIGH vulnerabilities before the push, pushes it under the tag and writes its digest to the job summary. A tag already on ghcr.io is reused when its image carries the run's commit as `org.opencontainers.image.revision`, so a re-run reports the published digest; built from another commit, it fails, as a moved tag needs a new version. `latest` never moves. Input `build-args` adds build arguments.
+
 ### Fork pull requests
 
 Build, test and scan jobs run on fork pull requests. What needs a write token or the pushed image skips: the image push, the SARIF uploads and the e2e job. A skipped job passes `CI Success`.
@@ -84,6 +90,25 @@ jobs:
       security-events: write
 ```
 
+An image repo's `release.yml`:
+
+```yaml
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: GunarsK-portfolio/workflows/.github/workflows/release.yml@<sha> # main
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+```
+
 Callers pin the full commit SHA with a `# main` comment, never a tag or branch; Renovate bumps it.
 
 A called workflow gets no more permissions than its caller job grants:
@@ -94,6 +119,7 @@ A called workflow gets no more permissions than its caller job grants:
 | `repo-checks.yml` | `contents: read` |
 | `e2e.yml` | `contents: read`, `packages: read` |
 | `cleanup-pr-image.yml` | `packages: write` |
+| `release.yml` | `contents: read`, `packages: write`, `actions: read` |
 
 ## Secrets
 
