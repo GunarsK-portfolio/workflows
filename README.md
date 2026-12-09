@@ -32,7 +32,7 @@ Inputs: `image` (default `true`: build, scan and publish the image and scan the 
 
 ### web-ci.yml
 
-Inputs: `node-version` (default `24`), `build-args` (the image's `VITE_*` arguments, one per line) and `e2e` (default `false`).
+Inputs: `node-version` (default `26`), `build-args` (the image's `VITE_*` arguments, one per line) and `e2e` (default `false`).
 
 1. **Lint** - ESLint and Prettier over the whole repo
 2. **Test** - Vitest

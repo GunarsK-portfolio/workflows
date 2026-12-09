@@ -125,7 +125,7 @@ jobs:
           format: "table"
           severity: "CRITICAL,HIGH"
           exit-code: "1"
-          version: "v0.76.2"
+          version: "v0.77.0"
 
   yaml-lint:
     name: YAML Lint
@@ -140,7 +140,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - name: Install yamllint
         run: pip install --quiet yamllint==1.38.0
@@ -174,7 +174,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - name: Install sqlfluff
         run: pip install --quiet sqlfluff==4.5.0
