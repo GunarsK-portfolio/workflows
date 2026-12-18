@@ -36,7 +36,7 @@ Inputs: `image` (default `true`: build, scan and publish the image and scan the 
 
 Inputs: `node-version` (default `26`), `build-args` (the image's `VITE_*` arguments, one per line) and `e2e` (default `false`).
 
-1. **Lint** - ESLint and Prettier over the whole repo
+1. **Lint** - ESLint, `npm run typecheck` when the repo has that script, and Prettier over the whole repo
 2. **Test** - Vitest
 3. **Build** - `vite build`; `dist/` as the `build-output` artifact
 4. **Security Audit** - `npm audit --omit=dev --audit-level=high`

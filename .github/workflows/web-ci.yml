@@ -46,8 +46,11 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+      - name: Check types
+        run: npm run typecheck --if-present
+
       - name: Check Prettier formatting
-        run: npx prettier --check "**/*.{js,vue,json,md}" --ignore-path .gitignore
+        run: npx prettier --check "**/*.{js,ts,vue,json,md}" --ignore-path .gitignore
 
   test:
     name: Test
