@@ -66,7 +66,7 @@ The image is tagged `pr-<number>` on a pull request and `sha-<short commit>` oth
 
 ### e2e.yml
 
-Checks out `infrastructure`, `database` and `e2e-tests`, pulls the eight service images (the caller's by the `digest` input, the rest at `latest`), starts the stack with infrastructure's `docker-compose.ci.yml` overlay, waits for every service's health, and runs `run_tests.py` in the Playwright image inside Traefik's network namespace. The suite logs in with the seeded dev accounts. It uploads `test-results/` and dumps the service logs on failure.
+Checks out `infrastructure`, `database` and `e2e-tests`, pulls the eight service images (the caller's by the `digest` input, the rest at `latest`), starts the stack with infrastructure's `docker-compose.ci.yml` overlay, waits for every service's health, and runs `run_tests.py` in the Playwright image inside Traefik's network namespace: four tests at once on four CPUs, with 15-second waits, stopping after three failures. The suite logs in with the seeded dev accounts. It uploads `test-results/` and dumps the service logs on failure.
 
 ### release.yml
 

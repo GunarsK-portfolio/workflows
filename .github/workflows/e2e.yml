@@ -144,6 +144,7 @@ jobs:
           TEST_HEADLESS=true
           TEST_IGNORE_HTTPS_ERRORS=true
           TEST_SCREENSHOT_DIR=test-results
+          TEST_TIMEOUT=15000
           EOF
 
       # Chromium runs in Traefik's network namespace, so the suite's localhost URLs reach the stack
@@ -155,10 +156,11 @@ jobs:
           docker run --rm \
             --network container:traefik-ci \
             --shm-size=2g \
+            --cpus=4 \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
             -w "$PWD" \
             "mcr.microsoft.com/playwright/python:v${version}-noble" \
-            sh -c "pip install --quiet playwright==${version} && python run_tests.py --no-confirm"
+            sh -c "pip install --quiet playwright==${version} && python run_tests.py --no-confirm --workers 4 --max-failures 3"
 
       - name: Upload test results
         if: always()
